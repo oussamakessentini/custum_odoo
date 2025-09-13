@@ -1,0 +1,15 @@
+<odoo>
+  <record id="view_product_form_vitre" model="ir.ui.view">
+    <field name="name">product.template.vitre.form</field>
+    <field name="model">product.template</field>
+    <field name="inherit_id" ref="product.product_template_only_form_view"/>
+    <field name="arch" type="xml">
+      <xpath expr="//field[@name='categ_id']" position="after">
+        <group string="Dimensions des vitres">
+          <field name="largeur"/>
+          <field name="hauteur"/>
+        </group>
+      </xpath>
+    </field>
+  </record>
+</odoo>
