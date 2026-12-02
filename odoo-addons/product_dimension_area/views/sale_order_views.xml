@@ -1,13 +1,40 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
     <record id="sale_order_form_view_inherit_product_dimension_area_form" model="ir.ui.view">
-        <field name="name">sale.order.form.view.inherit.product.dimension.area</field>
+        <field name="name">sale.order.form.verrerie</field>
         <field name="model">sale.order</field>
         <field name="inherit_id" ref="sale.view_order_form"/>
         <field name="arch" type="xml">
             <xpath expr="//field[@name='order_line']/list/field[@name='product_uom_qty']" position="before">
-                <field name="largeur"/> <field name="hauteur"/> </xpath>
+                <field name="glass_type" column_invisible="True"/>
+                <field name="glass_parent_line_id" column_invisible="True"/>
+                <field name="largeur" invisible="glass_type != 'glass'" optional="show"/>
+                <field name="hauteur" invisible="glass_type != 'glass'" optional="show"/>
+                <field name="nb_pieces" invisible="glass_type != 'glass'" optional="show"/>
+                <field name="surface_facturee" invisible="glass_type != 'glass'" optional="hide" sum="Surface totale"/>
+                <field name="perimetre_ml" invisible="glass_type != 'glass'" optional="hide"/>
+                <field name="faconnage_product_id" invisible="glass_type != 'glass'" optional="show"
+                       options="{'no_create': True}"/>
+                <field name="nb_trous" invisible="glass_type != 'glass'" optional="show"/>
+                <field name="trou_product_id" invisible="glass_type != 'glass'" optional="show"
+                       options="{'no_create': True}"/>
+                <field name="nb_encoches" invisible="glass_type != 'glass'" optional="hide"/>
+                <field name="encoche_product_id" invisible="glass_type != 'glass'" optional="hide"
+                       options="{'no_create': True}"/>
+            </xpath>
+            <!-- Formulaire de ligne (vue mobile / popup) -->
+            <xpath expr="//field[@name='order_line']/form//field[@name='product_id']" position="after">
+                <field name="glass_type" invisible="1"/>
+                <field name="largeur" invisible="glass_type != 'glass'"/>
+                <field name="hauteur" invisible="glass_type != 'glass'"/>
+                <field name="nb_pieces" invisible="glass_type != 'glass'"/>
+                <field name="surface_facturee" invisible="glass_type != 'glass'"/>
+                <field name="faconnage_product_id" invisible="glass_type != 'glass'"/>
+                <field name="nb_trous" invisible="glass_type != 'glass'"/>
+                <field name="trou_product_id" invisible="glass_type != 'glass'"/>
+                <field name="nb_encoches" invisible="glass_type != 'glass'"/>
+                <field name="encoche_product_id" invisible="glass_type != 'glass'"/>
+            </xpath>
         </field>
     </record>
-
 </odoo>

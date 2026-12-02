@@ -1,15 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
 <odoo>
-  <record id="view_product_form_vitre" model="ir.ui.view">
-    <field name="name">product.template.vitre.form</field>
-    <field name="model">product.template</field>
-    <field name="inherit_id" ref="product.product_template_only_form_view"/>
-    <field name="arch" type="xml">
-      <xpath expr="//field[@name='categ_id']" position="after">
-        <group string="Dimensions des vitres">
-          <field name="largeur"/>
-          <field name="hauteur"/>
-        </group>
-      </xpath>
-    </field>
-  </record>
+    <record id="view_product_form_vitre" model="ir.ui.view">
+        <field name="name">product.template.form.verrerie</field>
+        <field name="model">product.template</field>
+        <field name="inherit_id" ref="product.product_template_form_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//notebook" position="inside">
+                <page string="Verrerie" name="verrerie">
+                    <group>
+                        <group string="Type">
+                            <field name="glass_type"/>
+                        </group>
+                        <group string="Vente au m²" invisible="glass_type != 'glass'">
+                            <field name="largeur"/>
+                            <field name="hauteur"/>
+                            <field name="glass_min_area"/>
+                        </group>
+                    </group>
+                    <div class="text-muted" invisible="glass_type != 'glass'">
+                        Unité de mesure conseillée : m². Le prix de vente est le prix au m².
+                    </div>
+                    <div class="text-muted" invisible="glass_type != 'edge'">
+                        Unité de mesure conseillée : m. Le prix de vente est le prix au mètre linéaire.
+                    </div>
+                </page>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="product_template_search_verrerie" model="ir.ui.view">
+        <field name="name">product.template.search.verrerie</field>
+        <field name="model">product.template</field>
+        <field name="inherit_id" ref="product.product_template_search_view"/>
+        <field name="arch" type="xml">
+            <xpath expr="//filter[@name='services']" position="before">
+                <filter string="Verre / miroir" name="glass" domain="[('glass_type', '=', 'glass')]"/>
+                <filter string="Façonnage / trous" name="glass_services" domain="[('glass_type', 'in', ('edge', 'hole', 'notch'))]"/>
+                <separator/>
+            </xpath>
+        </field>
+    </record>
 </odoo>

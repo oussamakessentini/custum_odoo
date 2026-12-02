@@ -1,156 +1,222 @@
-from odoo import models, fields, api
-import logging
-_logger = logging.getLogger(__name__)
+from odoo import api, fields, models
+from odoo.tools import float_compare
+
+from .product_template import GLASS_TYPES
+
+# Champs dont la modification doit mettre à jour les lignes de façonnage / trous.
+GLASS_SYNC_FIELDS = {
+    'product_id', 'largeur', 'hauteur', 'nb_pieces',
+    'faconnage_product_id', 'nb_trous', 'trou_product_id',
+    'nb_encoches', 'encoche_product_id', 'sequence',
+}
 
 
-class ProductTemplate(models.Model):
-    _inherit = 'product.template'
-
-    largeur = fields.Integer(string="Largeur", digits='Product Unit of Measure')
-    hauteur = fields.Integer(string="Hauteur", digits='Product Unit of Measure')
-
-class SaleOrder(models.Model):
+class SaleOrderLine(models.Model):
     _inherit = 'sale.order.line'
 
-    # New fields for width and length
-    largeur = fields.Integer(string='Largeur', digits='Product Unit of Measure')
-    hauteur = fields.Integer(string='Longueur', digits='Product Unit of Measure')
+    glass_type = fields.Selection(GLASS_TYPES, related='product_id.glass_type', string="Type verrerie")
 
-    price_unit = fields.Float(string='Prix au m²', digits='Product Price')
+    # --- Dimensions -------------------------------------------------------
+    largeur = fields.Integer(
+        string="Largeur (mm)",
+        compute='_compute_glass_default_dims', store=True, readonly=False, precompute=True)
+    hauteur = fields.Integer(
+        string="Hauteur (mm)",
+        compute='_compute_glass_default_dims', store=True, readonly=False, precompute=True)
+    nb_pieces = fields.Integer(string="Pièces", default=1)
 
-    production_ids = fields.One2many(
-        'mrp.production',
-        'sale_line_id',
-        string='Ordres de Fabrication',
-        readonly=True,
-    )
+    surface_unitaire = fields.Float(
+        string="Surface / pièce (m²)", digits=(16, 4),
+        compute='_compute_glass_measures', store=True, precompute=True)
+    surface_facturee = fields.Float(
+        string="Surface facturée (m²)", digits=(16, 4),
+        compute='_compute_glass_measures', store=True, precompute=True,
+        help="Surface totale facturée = max(surface pièce, surface minimum) x pièces")
+    perimetre_ml = fields.Float(
+        string="Périmètre (ml)", digits=(16, 3),
+        compute='_compute_glass_measures', store=True, precompute=True,
+        help="Périmètre total à façonner = 2 x (L + H) x pièces, en mètres linéaires")
+    glass_dim_label = fields.Char(string="Dimensions", compute='_compute_glass_dim_label')
 
-    # Override the default price calculation
-    @api.depends('product_id', 'product_uom_qty', 'largeur', 'hauteur', 'price_unit', 'tax_id', 'discount')
-    def _compute_amount(self):
-        """
-        Compute the amounts of the Sale Order line.
-        """
-        _logger.info(f"_compute_amount called")
-        # Call the original _compute_amount first to get base Odoo calculations
-        super()._compute_amount()
+    # --- Façonnage / trous / encoches -------------------------------------
+    faconnage_product_id = fields.Many2one(
+        'product.product', string="Façonnage",
+        domain=[('glass_type', '=', 'edge')])
+    nb_trous = fields.Integer(string="Trous / pièce")
+    trou_product_id = fields.Many2one(
+        'product.product', string="Type de trou",
+        domain=[('glass_type', '=', 'hole')])
+    nb_encoches = fields.Integer(string="Encoches / pièce")
+    encoche_product_id = fields.Many2one(
+        'product.product', string="Type d'encoche",
+        domain=[('glass_type', '=', 'notch')])
 
+    glass_parent_line_id = fields.Many2one(
+        'sale.order.line', string="Ligne de verre d'origine",
+        ondelete='cascade', index='btree_not_null', copy=False, readonly=True)
+    glass_child_line_ids = fields.One2many(
+        'sale.order.line', 'glass_parent_line_id', string="Façonnage / trous liés")
+
+    # ----------------------------------------------------------------------
+    # Calculs
+    # ----------------------------------------------------------------------
+    def _is_glass_line(self):
+        self.ensure_one()
+        return bool(not self.display_type and self.glass_type == 'glass' and self.largeur > 0 and self.hauteur > 0)
+
+    @api.depends('product_id')
+    def _compute_glass_default_dims(self):
         for line in self:
-            # Only apply custom dimension calculation if both largeur and hauteur are set
-            if line.largeur and line.hauteur:
-                # _logger.info(f"Calculating custom price for line {line.name}: Largeur={line.largeur}, Hauteur={line.hauteur}")
+            tmpl = line.product_id.product_tmpl_id
+            if tmpl.glass_type == 'glass':
+                line.largeur = tmpl.largeur
+                line.hauteur = tmpl.hauteur
+            else:
+                line.largeur = 0
+                line.hauteur = 0
 
-                # Convert mm to meters for area calculation (if price_unit is per m²)
-                width_m = line.largeur / 1000.0
-                length_m = line.hauteur / 1000.0
+    @api.depends('largeur', 'hauteur', 'nb_pieces', 'product_id.glass_min_area')
+    def _compute_glass_measures(self):
+        for line in self:
+            if line.largeur > 0 and line.hauteur > 0:
+                pieces = max(line.nb_pieces, 0)
+                surface = line.largeur * line.hauteur / 1_000_000.0
+                billed = max(surface, line.product_id.glass_min_area or 0.0)
+                line.surface_unitaire = surface
+                line.surface_facturee = billed * pieces
+                line.perimetre_ml = 2 * (line.largeur + line.hauteur) / 1000.0 * pieces
+            else:
+                line.surface_unitaire = line.surface_facturee = line.perimetre_ml = 0.0
 
-                # Calculate the area in square meters
-                area_sqm = width_m * length_m
+    @api.depends('largeur', 'hauteur', 'nb_pieces', 'surface_facturee')
+    def _compute_glass_dim_label(self):
+        for line in self:
+            if line.largeur > 0 and line.hauteur > 0:
+                line.glass_dim_label = "%s x %s mm - %s pièce(s) - %.3f m²" % (
+                    line.largeur, line.hauteur, line.nb_pieces, line.surface_facturee)
+            else:
+                line.glass_dim_label = False
 
-                # Assuming 'price_unit' on the line is the price per square meter of the product
-                # If your product's price is NOT per square meter, you'll need another field
-                # For example, a 'price_per_sqm' on the product, then assign it to price_unit or use directly.
-                
-                # Calculate the subtotal based on area, quantity, unit price, and discount
-                # line.product_uom_qty is the number of 'items' (e.g., number of glass panes)
-                # area_sqm is the area of a single pane
-                # price_unit is the price per square meter of the material
-                
-                # So total price for this line will be:
-                # (Area per item * Quantity of items) * Price per Area Unit * (1 - Discount)
-                total_area_for_line = area_sqm * line.product_uom_qty
-                
-                price_before_tax = total_area_for_line * line.price_unit * (1 - (line.discount or 0.0) / 100.0)
-                
-                taxes = line.tax_id.compute_all(
-                    price_before_tax,
-                    currency=line.currency_id,
-                    quantity=1,
-                    product=line.product_id,
-                    partner=line.order_id.partner_shipping_id,
-                )
-                line.update({
-                    'price_subtotal': taxes['total_excluded'],
-                    'price_total': taxes['total_included'],
-                    'price_tax': taxes['total_included'] - taxes['total_excluded']
+    def _glass_convert(self, qty, ref_xmlid):
+        """Convertit qty (exprimée dans l'unité de référence ref_xmlid : m² ou m)
+        vers l'unité de la ligne si elle est de la même catégorie."""
+        self.ensure_one()
+        ref_uom = self.env.ref(ref_xmlid, raise_if_not_found=False)
+        if ref_uom and self.product_uom and self.product_uom.category_id == ref_uom.category_id:
+            return ref_uom._compute_quantity(qty, self.product_uom, round=False)
+        return qty
+
+    @api.depends('display_type', 'product_id', 'product_packaging_qty',
+                 'largeur', 'hauteur', 'nb_pieces', 'surface_facturee')
+    def _compute_product_uom_qty(self):
+        super()._compute_product_uom_qty()
+        for line in self:
+            if line._is_glass_line():
+                line.product_uom_qty = line._glass_convert(line.surface_facturee, 'uom.uom_square_meter')
+
+    # ----------------------------------------------------------------------
+    # Lignes de service liées (façonnage, trous, encoches)
+    # ----------------------------------------------------------------------
+    def _glass_service_needs(self):
+        """Retourne [(produit, quantité)] des services à facturer pour cette ligne de verre."""
+        self.ensure_one()
+        if not self._is_glass_line():
+            return []
+        pieces = max(self.nb_pieces, 0)
+        needs = []
+        if self.faconnage_product_id and self.perimetre_ml:
+            needs.append((self.faconnage_product_id, self.perimetre_ml, 'uom.product_uom_meter'))
+        if self.trou_product_id and self.nb_trous > 0:
+            needs.append((self.trou_product_id, self.nb_trous * pieces, None))
+        if self.encoche_product_id and self.nb_encoches > 0:
+            needs.append((self.encoche_product_id, self.nb_encoches * pieces, None))
+        return needs
+
+    def _glass_child_name(self, product):
+        self.ensure_one()
+        return "%s\npour : %s (%s)" % (product.display_name, self.product_id.display_name, self.glass_dim_label or '')
+
+    def _sync_glass_service_lines(self):
+        to_create = []
+        to_unlink = self.browse()
+        no_sync = self.with_context(glass_no_sync=True)
+        for line in no_sync:
+            if line.glass_parent_line_id or line.display_type:
+                continue
+            if line.order_id.state not in ('draft', 'sent'):
+                continue
+            needs = {}
+            for product, qty, ref_uom in line._glass_service_needs():
+                prev = needs.get(product.id, (product, 0.0, ref_uom))
+                needs[product.id] = (product, prev[1] + qty, ref_uom)
+            for child in line.glass_child_line_ids:
+                need = needs.pop(child.product_id.id, None)
+                if not need:
+                    to_unlink |= child
+                    continue
+                qty = child._glass_convert(need[1], need[2]) if need[2] else need[1]
+                vals = {}
+                if float_compare(child.product_uom_qty, qty, precision_digits=4):
+                    vals['product_uom_qty'] = qty
+                name = line._glass_child_name(need[0])
+                if child.name != name:
+                    vals['name'] = name
+                if child.sequence != line.sequence:
+                    vals['sequence'] = line.sequence
+                if vals:
+                    child.write(vals)
+            for product, qty, ref_uom in needs.values():
+                to_create.append({
+                    'order_id': line.order_id.id,
+                    'product_id': product.id,
+                    'product_uom_qty': qty,
+                    'glass_parent_line_id': line.id,
+                    'sequence': line.sequence,
+                    'name': line._glass_child_name(product),
+                    '_glass_ref_uom': ref_uom,
                 })
-            # else:
-            #     # If dimensions are not set, Odoo's default _compute_amount (called via super()) will handle it.
-            #     # No explicit 'else' block needed here unless you want different custom behavior.
+        if to_unlink:
+            to_unlink.with_context(glass_no_sync=True).unlink()
+        if to_create:
+            ref_uoms = [vals.pop('_glass_ref_uom') for vals in to_create]
+            children = no_sync.create(to_create)
+            # Conversion m -> unité du produit (ex. cm) une fois l'unité connue
+            for child, ref_uom in zip(children, ref_uoms):
+                if ref_uom:
+                    qty = child._glass_convert(child.product_uom_qty, ref_uom)
+                    if float_compare(child.product_uom_qty, qty, precision_digits=4):
+                        child.product_uom_qty = qty
 
-    @api.onchange('product_id')
-    def product_id_change(self):
-        _logger.info(f"product_id_change called")
-        try:
-            res = super().product_id_change()
-        except AttributeError:
-            res = {}
-        if self.product_id:
-            self.largeur = self.product_id.largeur
-            self.hauteur = self.product_id.hauteur
-        else:
-            self.largeur = 0.0
-            self.hauteur = 0.0
+    @api.model_create_multi
+    def create(self, vals_list):
+        lines = super().create(vals_list)
+        # La quantité par défaut (1) empêche le calcul automatique lors d'une création
+        # par code / import : on applique la surface si aucune quantité n'est fournie.
+        for line, vals in zip(lines, vals_list):
+            if 'product_uom_qty' not in vals and line._is_glass_line():
+                line.with_context(glass_no_sync=True).product_uom_qty = \
+                    line._glass_convert(line.surface_facturee, 'uom.uom_square_meter')
+        if not self.env.context.get('glass_no_sync'):
+            lines._sync_glass_service_lines()
+        return lines
+
+    def write(self, vals):
+        res = super().write(vals)
+        if not self.env.context.get('glass_no_sync') and GLASS_SYNC_FIELDS & set(vals):
+            self._sync_glass_service_lines()
         return res
 
-    def _action_launch_stock_rule(self, previous_products=None):
-        _logger.info(f"_action_launch_stock_rule called")
-        productions = self.env['mrp.production']
-        sale_lines_to_procure = self.env['sale.order.line']
-        for line in self:
-            if line.product_id and line.product_id.is_custom_mirror:
-                custom_product = line.product_id
-                if not custom_product:
-                    raise UserError(_("Le produit miroir '%s' n'existe pas en tant que variant." % line.product_id.name))
-                production_vals = {
-                    'product_id': custom_product.id,
-                    'product_qty': line.product_uom_qty,
-                    'product_uom_id': line.product_uom.id,
-                    'origin': line.order_id.name,
-                    'sale_line_id': line.id,
-                }
-                productions |= self.env['mrp.production'].create(production_vals)
-            else:
-                sale_lines_to_procure |= line
-        if sale_lines_to_procure:
-            super(SaleOrderLine, sale_lines_to_procure)._action_launch_stock_rule(previous_products=previous_products)
-        return productions
-
-
-# Cette classe surchargera le modèle "sale.order" pour que les totaux se mettent à jour.
-class SaleOrder(models.Model):
-    _inherit = "sale.order"
-    
-    amount_untaxed = fields.Monetary(
-        compute='_compute_amounts_and_taxes',
-        store=True, readonly=True,
-        tracking=4,
-        help="The amount without tax.",
-    )
-    amount_tax = fields.Monetary(
-        compute='_compute_amounts_and_taxes',
-        store=True, readonly=True,
-    )
-    amount_total = fields.Monetary(
-        string='Total',
-        compute='_compute_amounts_and_taxes',
-        store=True, readonly=True,
-        tracking=5,
-    )
-    
-    # Surcharge de la méthode de calcul des montants
-    # Ajoutez 'order_line.largeur' et 'order_line.hauteur' dans le décorateur @api.depends
-    @api.depends('order_line.price_total', 'order_line.tax_id', 'order_line.largeur', 'order_line.hauteur')
-    def _compute_amounts_and_taxes(self):
-        _logger.info(f"_compute_amounts_and_taxes called")
-        for order in self:
-            amount_untaxed = amount_tax = 0.0
-            for line in order.order_line:
-                _logger.info(f"{line.price_subtotal} called")
-                amount_untaxed += line.price_subtotal
-                amount_tax += line.price_tax
-            order.update({
-                'amount_untaxed': order.currency_id.round(amount_untaxed),
-                'amount_tax': order.currency_id.round(amount_tax),
-                'amount_total': amount_untaxed + amount_tax,
+    # ----------------------------------------------------------------------
+    # Facturation
+    # ----------------------------------------------------------------------
+    def _prepare_invoice_line(self, **optional_values):
+        res = super()._prepare_invoice_line(**optional_values)
+        if self.largeur > 0 and self.hauteur > 0 and not self.display_type:
+            res.update({
+                'largeur': self.largeur,
+                'hauteur': self.hauteur,
+                'nb_pieces': self.nb_pieces,
             })
+            if self.glass_dim_label and self.glass_dim_label not in (res.get('name') or ''):
+                res['name'] = "%s\n%s" % (res.get('name') or '', self.glass_dim_label)
+        return res

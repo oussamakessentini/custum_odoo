@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Affiche les dimensions sous la description de la ligne sur le devis / bon de commande PDF -->
+    <template id="report_saleorder_document_verrerie" inherit_id="sale.report_saleorder_document">
+        <xpath expr="//td[@name='td_name']/span[@t-field='line.name']" position="after">
+            <div t-if="line.glass_dim_label" class="text-muted small" t-out="line.glass_dim_label"/>
+        </xpath>
+    </template>
+</odoo>

@@ -1,37 +1,38 @@
-version: "3.8"
+# Les mots de passe sont lus depuis le fichier .env (jamais commité).
+# Copier .env.example en .env puis remplir les valeurs :  cp .env.example .env
 
 services:
   db:
     image: postgres:15
-    ports:
-      - "5432:5432"
+    # Pas de "ports:" : la base n'est accessible que par Odoo, pas depuis Internet.
     environment:
-      POSTGRES_DB: marwadevitre
-      POSTGRES_USER: marwadevitre
-      POSTGRES_PASSWORD: OussemaSafa15072025
+      POSTGRES_DB: ${POSTGRES_DB:-marwadevitre}
+      POSTGRES_USER: ${POSTGRES_USER:-marwadevitre}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Definir POSTGRES_PASSWORD dans le fichier .env}
     volumes:
       - ./postgres-data:/var/lib/postgresql/data
     restart: always
-    # command: ["psql", "-U", "marwadevitre", "-d", "MarwaDeVitre"]
+
   odoo:
     image: odoo:18
     depends_on:
       - db
     ports:
-      - "8069:8069"
+      # Accessible uniquement depuis le serveur lui-même ; l'accès public passe par nginx (HTTPS).
+      - "127.0.0.1:8069:8069"
     environment:
       - HOST=db
-      - USER=marwadevitre
-      - PASSWORD=OussemaSafa15072025
+      - USER=${POSTGRES_USER:-marwadevitre}
+      - PASSWORD=${POSTGRES_PASSWORD:?Definir POSTGRES_PASSWORD dans le fichier .env}
     volumes:
-      - ./odoo-addons:/mnt/extra-addons      # custom addons folder
-      - ./odoo-config:/etc/odoo              # optional config folder (custom .conf)
+      - ./odoo-addons:/mnt/extra-addons
+      - ./odoo-config:/etc/odoo
       - ./odoo-data:/var/lib/odoo
     restart: always
-    # command: ["odoo", "-i", "base", "--database", "odoo"]
-    # command: ["odoo", "-d", "MarwaDeVitre"]
-    command: ["odoo", "-u", "all", "-d", "odoo"]
-   
+    # Démarrage normal. Pour mettre à jour le module après un "git pull" :
+    #   docker compose run --rm odoo odoo -d ${ODOO_DB:-odoo} -u product_dimension_area --stop-after-init
+    command: ["odoo", "-d", "${ODOO_DB:-odoo}"]
+
   nginx:
     image: nginx:latest
     ports:
@@ -41,12 +42,16 @@ services:
       - ./nginx/odoo.conf:/etc/nginx/conf.d/odoo.conf:ro
       - ./nginx-certbot-etc:/etc/letsencrypt
       - ./nginx-certbot-var:/var/lib/letsencrypt
+      - ./certbot-www:/var/www/certbot
     depends_on:
       - odoo
+    restart: always
 
   certbot:
     image: certbot/certbot
     volumes:
       - ./nginx-certbot-etc:/etc/letsencrypt
       - ./nginx-certbot-var:/var/lib/letsencrypt
-    entrypoint: "/bin/sh -c 'trap exit TERM; while :; do sleep 1d & wait $${!}; done'"
+      - ./certbot-www:/var/www/certbot
+    # Renouvellement automatique des certificats toutes les 12 h
+    entrypoint: "/bin/sh -c 'trap exit TERM; while :; do certbot renew --webroot -w /var/www/certbot --quiet; sleep 12h & wait $${!}; done'"

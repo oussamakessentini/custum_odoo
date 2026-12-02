@@ -209,3 +209,9 @@ odoo-data/*
 postgres-data/*
 __pycache__/*
 *.pyc
+
+# Données locales / secrets
+.env
+nginx-certbot-etc/
+nginx-certbot-var/
+certbot-www/

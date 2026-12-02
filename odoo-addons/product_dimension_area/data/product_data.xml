@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <!-- Services de base : à compléter / modifier (prix, autres diamètres...) depuis Ventes > Produits -->
+    <record id="product_faconnage_jpp" model="product.product">
+        <field name="name">Façonnage joint plat poli (JPP)</field>
+        <field name="type">service</field>
+        <field name="glass_type">edge</field>
+        <field name="uom_id" ref="uom.product_uom_meter"/>
+        <field name="uom_po_id" ref="uom.product_uom_meter"/>
+        <field name="list_price">0.0</field>
+        <field name="invoice_policy">order</field>
+    </record>
+    <record id="product_faconnage_biseau" model="product.product">
+        <field name="name">Façonnage biseau</field>
+        <field name="type">service</field>
+        <field name="glass_type">edge</field>
+        <field name="uom_id" ref="uom.product_uom_meter"/>
+        <field name="uom_po_id" ref="uom.product_uom_meter"/>
+        <field name="list_price">0.0</field>
+        <field name="invoice_policy">order</field>
+    </record>
+    <record id="product_trou_standard" model="product.product">
+        <field name="name">Trou Ø jusqu'à 20 mm</field>
+        <field name="type">service</field>
+        <field name="glass_type">hole</field>
+        <field name="list_price">0.0</field>
+        <field name="invoice_policy">order</field>
+    </record>
+    <record id="product_encoche_standard" model="product.product">
+        <field name="name">Encoche</field>
+        <field name="type">service</field>
+        <field name="glass_type">notch</field>
+        <field name="list_price">0.0</field>
+        <field name="invoice_policy">order</field>
+    </record>
+</odoo>
